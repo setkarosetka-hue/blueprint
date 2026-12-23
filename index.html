@@ -9,10 +9,10 @@
 @media(prefers-color-scheme:dark){:root{--bg:#141b2c;--ink:#e8eefc;--btn:#4a6fe0}}
 body{margin:0 auto;max-width:420px;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,sans-serif}
 h1{font-size:24px}
-textarea,select,button{box-sizing:border-box;width:100%;font:inherit;margin:6px 0;padding:12px;border-radius:8px;border:1px solid var(--btn)}
+textarea,select,button,input{box-sizing:border-box;width:100%;font:inherit;margin:6px 0;padding:12px;border-radius:8px;border:1px solid var(--btn)}
 button{background:var(--btn);color:#fff;font-weight:600}
 button:disabled{opacity:.5}
-canvas{width:100%;background:#fff;box-shadow:0 2px 8px #0004}
+canvas{display:block;margin:auto;max-width:100%;max-height:70vh;background:#fff;box-shadow:0 2px 8px #0004}
 [hidden]{display:none}
 </style>
 </head>
@@ -22,11 +22,18 @@ canvas{width:100%;background:#fff;box-shadow:0 2px 8px #0004}
 <p id="status" role="status">Включи принтер и Bluetooth. Приложение Fun Print закрой.</p>
 <div id="panel" hidden>
   <textarea id="text" rows="5" placeholder="Напиши или вставь адрес"></textarea>
-  <select id="size" aria-label="Размер шрифта">
-    <option value="26">Мелкий шрифт</option>
-    <option value="34" selected>Средний шрифт</option>
-    <option value="46">Крупный шрифт</option>
+  <select id="dir" aria-label="Направление">
+    <option value="v">Вертикально (поперёк ленты)</option>
+    <option value="h">Горизонтально (вдоль ленты)</option>
   </select>
+  <select id="font" aria-label="Шрифт">
+    <option value="sans-serif">Обычный</option>
+    <option value="serif">С засечками</option>
+    <option value="monospace">Моноширинный</option>
+    <option value="sans-serif-condensed, sans-serif">Узкий</option>
+    <option value="cursive">Рукописный</option>
+  </select>
+  <label>Размер шрифта (16–120)<input id="size" type="number" inputmode="numeric" min="16" max="120" value="34"></label>
   <button id="print" disabled>Напечатать</button>
   <p>Так будет на бумаге:</p>
   <canvas id="paper" width="384" height="90"></canvas>
@@ -43,27 +50,41 @@ const update = () => $('print').disabled = busy || !control || !$('text').value.
 
 function draw() {
   const c = $('paper'), g = c.getContext('2d');
-  const size = +$('size').value, font = `bold ${size}px sans-serif`;
-  g.font = font;
-  const lines = [];
-  for (const para of $('text').value.split('\n')) {
-    let line = '';
-    for (const word of para.split(' ')) {
-      const test = line ? line + ' ' + word : word;
-      if (g.measureText(test).width <= 368) { line = test; continue; }
-      if (line) lines.push(line);
-      line = '';
-      for (const ch of word) {
-        if (g.measureText(line + ch).width > 368) { lines.push(line); line = ''; }
-        line += ch;
-      }
-    }
-    lines.push(line);
-  }
+  const across = $('dir').value === 'h';
+  let size = Math.min(120, Math.max(16, +$('size').value || 34));
+  const paras = $('text').value.split('\n');
+  // вдоль ленты все строки должны поместиться в 384 точки по ширине
+  if (across) size = Math.min(size, Math.floor(368 / (paras.length * 1.25)));
+  size = Math.max(size, 8);
+  const font = `bold ${size}px ${$('font').value}`;
   const step = Math.round(size * 1.25);
-  c.height = Math.max(90, lines.length * step + 90);
+  g.font = font;
+  let lines = paras;
+  if (!across) {
+    lines = [];
+    for (const para of paras) {
+      let line = '';
+      for (const word of para.split(' ')) {
+        const test = line ? line + ' ' + word : word;
+        if (g.measureText(test).width <= 368) { line = test; continue; }
+        if (line) lines.push(line);
+        line = '';
+        for (const ch of word) {
+          if (g.measureText(line + ch).width > 368) { lines.push(line); line = ''; }
+          line += ch;
+        }
+      }
+      lines.push(line);
+    }
+  }
+  const length = across
+    ? Math.ceil(Math.max(...lines.map(l => g.measureText(l).width))) + 40
+    : lines.length * step + 90;
+  c.width = 384;
+  c.height = Math.max(90, length);
   g.fillStyle = '#fff'; g.fillRect(0, 0, 384, c.height);
   g.fillStyle = '#000'; g.font = font; g.textBaseline = 'top';
+  if (across) { g.translate(384, 0); g.rotate(Math.PI / 2); }
   lines.forEach((l, i) => g.fillText(l, 8, 8 + i * step));
 }
 
@@ -143,7 +164,7 @@ $('print').onclick = async () => {
   busy = false; update();
 };
 
-$('text').oninput = $('size').onchange = () => { draw(); update(); };
+for (const id of ['text', 'dir', 'font', 'size']) $(id).oninput = () => { draw(); update(); };
 </script>
 </body>
 </html>
