@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Печать на MXW01</title>
+<style>
+:root{color-scheme:light dark;--bg:#dfe6f2;--ink:#172544;--btn:#2447b3}
+@media(prefers-color-scheme:dark){:root{--bg:#141b2c;--ink:#e8eefc;--btn:#4a6fe0}}
+body{margin:0 auto;max-width:420px;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,sans-serif}
+h1{font-size:24px}
+textarea,select,button{box-sizing:border-box;width:100%;font:inherit;margin:6px 0;padding:12px;border-radius:8px;border:1px solid var(--btn)}
+button{background:var(--btn);color:#fff;font-weight:600}
+button:disabled{opacity:.5}
+canvas{width:100%;background:#fff;box-shadow:0 2px 8px #0004}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>Печать на MXW01</h1>
+<button id="connect">Подключить принтер</button>
+<p id="status" role="status">Включи принтер и Bluetooth. Приложение Fun Print закрой.</p>
+<div id="panel" hidden>
+  <textarea id="text" rows="5" placeholder="Напиши или вставь адрес"></textarea>
+  <select id="size" aria-label="Размер шрифта">
+    <option value="26">Мелкий шрифт</option>
+    <option value="34" selected>Средний шрифт</option>
+    <option value="46">Крупный шрифт</option>
+  </select>
+  <button id="print" disabled>Напечатать</button>
+  <p>Так будет на бумаге:</p>
+  <canvas id="paper" width="384" height="90"></canvas>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const uuid = n => `0000${n}-0000-1000-8000-00805f9b34fb`;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let device, control, data, busy = false;
+const waiting = {};
+
+const say = t => $('status').textContent = t;
+const update = () => $('print').disabled = busy || !control || !$('text').value.trim();
+
+function draw() {
+  const c = $('paper'), g = c.getContext('2d');
+  const size = +$('size').value, font = `bold ${size}px sans-serif`;
+  g.font = font;
+  const lines = [];
+  for (const para of $('text').value.split('\n')) {
+    let line = '';
+    for (const word of para.split(' ')) {
+      const test = line ? line + ' ' + word : word;
+      if (g.measureText(test).width <= 368) { line = test; continue; }
+      if (line) lines.push(line);
+      line = '';
+      for (const ch of word) {
+        if (g.measureText(line + ch).width > 368) { lines.push(line); line = ''; }
+        line += ch;
+      }
+    }
+    lines.push(line);
+  }
+  const step = Math.round(size * 1.25);
+  c.height = Math.max(90, lines.length * step + 90);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 384, c.height);
+  g.fillStyle = '#000'; g.font = font; g.textBaseline = 'top';
+  lines.forEach((l, i) => g.fillText(l, 8, 8 + i * step));
+}
+
+function packet(cmd, payload) {
+  let crc = 0;
+  for (const b of payload) {
+    crc ^= b;
+    for (let i = 0; i < 8; i++) crc = (crc & 0x80 ? (crc << 1) ^ 7 : crc << 1) & 0xff;
+  }
+  return new Uint8Array([0x22, 0x21, cmd, 0, payload.length & 255, payload.length >> 8, ...payload, crc, 0xff]);
+}
+
+const send = (cmd, payload) => control.writeValueWithoutResponse(packet(cmd, payload));
+
+function waitFor(cmd, ms) {
+  return new Promise((ok, fail) => {
+    const timer = setTimeout(() => fail(new Error('принтер не отвечает. Проверь бумагу и заряд.')), ms);
+    waiting[cmd] = v => { clearTimeout(timer); ok(v); };
+  });
+}
+
+$('connect').onclick = async () => {
+  if (!navigator.bluetooth) return say('Этот браузер не умеет Bluetooth. Открой в Chrome на Android или компьютере по https.');
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{namePrefix: 'MXW01'}, {services: [uuid('ae30')]}, {services: [uuid('af30')]}],
+      optionalServices: [uuid('ae30')]
+    });
+    say('Подключаюсь…');
+    device.ongattserverdisconnected = () => { control = null; update(); say('Принтер отключился. Подключи снова.'); };
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(uuid('ae30'));
+    const notify = await service.getCharacteristic(uuid('ae02'));
+    data = await service.getCharacteristic(uuid('ae03'));
+    const ae01 = await service.getCharacteristic(uuid('ae01'));
+    await notify.startNotifications();
+    notify.oncharacteristicvaluechanged = e => {
+      const v = new Uint8Array(e.target.value.buffer);
+      if (v[0] === 0x22 && v[1] === 0x21) waiting[v[2]]?.(v);
+    };
+    control = ae01;
+    $('panel').hidden = false;
+    say('Принтер подключён.');
+    draw(); update();
+  } catch (e) {
+    say('Не получилось подключиться: ' + e.message);
+  }
+};
+
+$('print').onclick = async () => {
+  busy = true; update(); say('Печатаю…');
+  try {
+    draw();
+    const c = $('paper'), h = c.height;
+    const px = c.getContext('2d').getImageData(0, 0, 384, h).data;
+    const rows = new Uint8Array(48 * h);
+    for (let i = 0; i < 384 * h; i++)
+      if (px[i * 4] < 160) rows[i >> 3] |= 1 << (i & 7);
+    await send(0xa2, [0x5d]);
+    await sleep(50);
+    await send(0xa1, [0]);
+    await sleep(100);
+    const ack = waitFor(0xa9, 5000);
+    await send(0xa9, [h & 255, h >> 8, 0x30, 0]);
+    if ((await ack)[6] !== 0) throw new Error('принтер отклонил печать. Проверь бумагу.');
+    for (let i = 0; i < rows.length; i += 48) {
+      await data.writeValueWithoutResponse(rows.slice(i, i + 48));
+      await sleep(15);
+    }
+    const done = waitFor(0xaa, 30000);
+    await send(0xad, [0]);
+    await done;
+    say('Напечатано.');
+  } catch (e) {
+    say('Ошибка печати: ' + e.message);
+  }
+  busy = false; update();
+};
+
+$('text').oninput = $('size').onchange = () => { draw(); update(); };
+</script>
+</body>
+</html>
