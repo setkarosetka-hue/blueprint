@@ -89,7 +89,7 @@ $('connect').onclick = async () => {
   if (!navigator.bluetooth) return say('Этот браузер не умеет Bluetooth. Открой в Chrome на Android или компьютере по https.');
   try {
     device = await navigator.bluetooth.requestDevice({
-      filters: [{namePrefix: 'MXW01'}, {services: [uuid('ae30')]}, {services: [uuid('af30')]}],
+      acceptAllDevices: true,
       optionalServices: [uuid('ae30')]
     });
     say('Подключаюсь…');
