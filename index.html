@@ -5,17 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Печать на MXW01</title>
 <style>
-:root{color-scheme:light dark;--bg:#dfe6f2;--ink:#172544;--btn:#2447b3}
-@media(prefers-color-scheme:dark){:root{--bg:#141b2c;--ink:#e8eefc;--btn:#4a6fe0}}
-body{margin:0 auto;max-width:420px;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,sans-serif}
-h1{font-size:24px}
-textarea,select,button,input{box-sizing:border-box;width:100%;font:inherit;margin:6px 0;padding:12px;border-radius:8px;border:1px solid var(--btn)}
-button{background:var(--btn);color:#fff;font-weight:600}
-button:disabled{opacity:.5}
-canvas{display:block;margin:auto;width:84%;padding:0 8%;background:#fff;box-shadow:0 2px 8px #0004;image-rendering:pixelated}
+*{box-sizing:border-box}
+:root{color-scheme:light}
+body{margin:0;min-height:100vh;padding:20px 16px;background:linear-gradient(160deg,#e3f6ff,#a9dcff 50%,#8db8ff);color:#10305c;font:17px/1.45 system-ui,sans-serif}
+#gate,main{max-width:520px;margin:auto}
+header{text-align:center}
+h1{margin:8px 0 0;font-size:40px;line-height:1.1}
+h2{margin:0 0 8px;font-size:20px}
+section{background:#ffffffd9;border-radius:20px;padding:16px;margin:14px 0;box-shadow:0 8px 24px #2a6fd622}
+textarea,select,input,button{width:100%;font:inherit;color:inherit;margin:6px 0;padding:14px;border-radius:14px;border:1px solid #8dc4f5;background:#fff}
+button{min-height:60px;font-size:19px;font-weight:700;border:0;color:#fff;background:linear-gradient(135deg,#1677d2,#3b54c9)}
+button:disabled{opacity:.45}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+canvas{display:block;margin:auto;width:84%;padding:0 8%;background:#fff;box-shadow:0 2px 10px #0003;image-rendering:pixelated}
 [hidden]{display:none}
-.msg{margin:8px 40px 8px 0;padding:12px;border-radius:14px;background:#fff;color:#172544;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
-.msg.hold{outline:3px solid var(--btn)}
 </style>
 </head>
 <body>
@@ -25,20 +28,24 @@ canvas{display:block;margin:auto;width:84%;padding:0 8%;background:#fff;box-shad
   <p id="wrong" role="status"></p>
 </form>
 <main id="app" hidden>
-<h1>Печать на MXW01</h1>
-<button id="connect">Подключить принтер</button>
-<p id="status" role="status">Включи принтер и Bluetooth. Приложение Fun Print закрой.</p>
-<button id="chatbtn">Чат</button>
-<div id="chat" hidden>
-  <p>Пример чата. Зажми сообщение, чтобы напечатать.</p>
-  <div class="msg">Привет! Товар ещё есть?</div>
-  <div class="msg">Отправьте, пожалуйста, сюда:<br>Max Mustermann<br>Musterstraße 1<br>12345 Berlin</div>
-  <div class="msg">Спасибо, жду посылку!</div>
-  <textarea id="newmsg" rows="2" placeholder="Своё сообщение"></textarea>
-  <button id="add">Добавить сообщение</button>
-</div>
-<div id="panel">
+<header>
+  <h1>ПринтМини</h1>
+  <p>Печать на мини-принтерах: адреса, заметки и наклейки</p>
+</header>
+<section>
+  <button id="connect">Подключить принтер</button>
+  <div class="row">
+    <button id="paste">Вставить скопированное</button>
+    <button id="print" disabled>Печать</button>
+  </div>
+  <p id="status" role="status">Включи принтер и Bluetooth. Fun Print закрой.</p>
+</section>
+<section>
+  <h2>Текст для печати</h2>
   <textarea id="text" rows="5" placeholder="Напиши или вставь адрес"></textarea>
+</section>
+<section>
+  <h2>Оформление</h2>
   <select id="dir" aria-label="Направление">
     <option value="v">Вертикально (поперёк ленты)</option>
     <option value="h">Горизонтально (вдоль ленты)</option>
@@ -51,10 +58,12 @@ canvas{display:block;margin:auto;width:84%;padding:0 8%;background:#fff;box-shad
     <option value="cursive">Рукописный</option>
   </select>
   <label>Размер шрифта (16–120)<input id="size" type="number" inputmode="numeric" min="16" max="120" value="50"></label>
-  <button id="print" disabled>Напечатать</button>
+</section>
+<section>
+  <h2>Предпросмотр</h2>
   <p id="info">Так будет на бумаге (лента 57 мм):</p>
   <canvas id="paper" width="384" height="90"></canvas>
-</div>
+</section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -148,7 +157,6 @@ $('connect').onclick = async () => {
       if (v[0] === 0x22 && v[1] === 0x21) waiting[v[2]]?.(v);
     };
     control = ae01;
-    $('panel').hidden = false;
     say('Принтер подключён.');
     draw(); update();
   } catch (e) {
@@ -188,43 +196,18 @@ $('print').onclick = async () => {
 
 for (const id of ['text', 'dir', 'font', 'size']) $(id).oninput = () => { draw(); update(); };
 
-$('chatbtn').onclick = () => {
-  $('chat').hidden = !$('chat').hidden;
-  $('chatbtn').textContent = $('chat').hidden ? 'Чат' : 'Закрыть чат';
-};
+// убираем сообщения, сохранённые старым чатом
+try { localStorage.removeItem('messages'); } catch {}
 
-function holdToPrint(msg) {
-  let timer, x, y;
-  const cancel = () => { clearTimeout(timer); msg.classList.remove('hold'); };
-  msg.onpointerdown = e => {
-    cancel(); x = e.clientX; y = e.clientY;
-    msg.classList.add('hold');
-    timer = setTimeout(() => {
-      cancel();
-      if (!control) return say('Сначала подключи принтер.');
-      if (busy) return say('Подожди, ещё печатаю.');
-      $('text').value = msg.innerText.trim();
-      draw(); update();
-      navigator.vibrate?.(50);
-      $('print').click();
-    }, 600);
-  };
-  msg.onpointermove = e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); };
-  msg.onpointerup = msg.onpointercancel = msg.onpointerleave = cancel;
-  msg.oncontextmenu = e => e.preventDefault();
-}
-document.querySelectorAll('.msg').forEach(holdToPrint);
-
-$('add').onclick = () => {
-  const text = $('newmsg').value.trim();
-  if (!text) return;
-  const msg = document.createElement('div');
-  msg.className = 'msg';
-  msg.style.whiteSpace = 'pre-wrap';
-  msg.textContent = text;
-  holdToPrint(msg);
-  $('newmsg').before(msg);
-  $('newmsg').value = '';
+$('paste').onclick = async () => {
+  try {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!text) return say('Буфер пуст. Сначала скопируй текст.');
+    $('text').value = text;
+    draw(); update();
+  } catch {
+    say('Разреши сайту доступ к буферу обмена.');
+  }
 };
 
 // в коде лежит только соль и хеш, самого кода здесь нет
