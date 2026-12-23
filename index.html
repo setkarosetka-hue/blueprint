@@ -14,12 +14,21 @@ button{background:var(--btn);color:#fff;font-weight:600}
 button:disabled{opacity:.5}
 canvas{display:block;margin:auto;max-width:100%;max-height:70vh;background:#fff;box-shadow:0 2px 8px #0004}
 [hidden]{display:none}
+.msg{margin:8px 40px 8px 0;padding:12px;border-radius:14px;background:#fff;color:#172544;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
+.msg.hold{outline:3px solid var(--btn)}
 </style>
 </head>
 <body>
 <h1>Печать на MXW01</h1>
 <button id="connect">Подключить принтер</button>
 <p id="status" role="status">Включи принтер и Bluetooth. Приложение Fun Print закрой.</p>
+<button id="chatbtn">Чат</button>
+<div id="chat" hidden>
+  <p>Пример чата. Зажми сообщение, чтобы напечатать.</p>
+  <div class="msg">Привет! Товар ещё есть?</div>
+  <div class="msg">Отправьте, пожалуйста, сюда:<br>Max Mustermann<br>Musterstraße 1<br>12345 Berlin</div>
+  <div class="msg">Спасибо, жду посылку!</div>
+</div>
 <div id="panel" hidden>
   <textarea id="text" rows="5" placeholder="Напиши или вставь адрес"></textarea>
   <select id="dir" aria-label="Направление">
@@ -165,6 +174,32 @@ $('print').onclick = async () => {
 };
 
 for (const id of ['text', 'dir', 'font', 'size']) $(id).oninput = () => { draw(); update(); };
+
+$('chatbtn').onclick = () => {
+  $('chat').hidden = !$('chat').hidden;
+  $('chatbtn').textContent = $('chat').hidden ? 'Чат' : 'Закрыть чат';
+};
+
+for (const msg of document.querySelectorAll('.msg')) {
+  let timer, x, y;
+  const cancel = () => { clearTimeout(timer); msg.classList.remove('hold'); };
+  msg.onpointerdown = e => {
+    cancel(); x = e.clientX; y = e.clientY;
+    msg.classList.add('hold');
+    timer = setTimeout(() => {
+      cancel();
+      if (!control) return say('Сначала подключи принтер.');
+      if (busy) return say('Подожди, ещё печатаю.');
+      $('text').value = msg.innerText.trim();
+      draw(); update();
+      navigator.vibrate?.(50);
+      $('print').click();
+    }, 600);
+  };
+  msg.onpointermove = e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); };
+  msg.onpointerup = msg.onpointercancel = msg.onpointerleave = cancel;
+  msg.oncontextmenu = e => e.preventDefault();
+}
 </script>
 </body>
 </html>
