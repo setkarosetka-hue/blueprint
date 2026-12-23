@@ -12,13 +12,19 @@ h1{font-size:24px}
 textarea,select,button,input{box-sizing:border-box;width:100%;font:inherit;margin:6px 0;padding:12px;border-radius:8px;border:1px solid var(--btn)}
 button{background:var(--btn);color:#fff;font-weight:600}
 button:disabled{opacity:.5}
-canvas{display:block;margin:auto;max-width:100%;max-height:70vh;background:#fff;box-shadow:0 2px 8px #0004}
+canvas{display:block;margin:auto;width:84%;padding:0 8%;background:#fff;box-shadow:0 2px 8px #0004;image-rendering:pixelated}
 [hidden]{display:none}
 .msg{margin:8px 40px 8px 0;padding:12px;border-radius:14px;background:#fff;color:#172544;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
 .msg.hold{outline:3px solid var(--btn)}
 </style>
 </head>
 <body>
+<form id="gate">
+  <input id="code" type="password" placeholder="Код доступа" autocomplete="current-password" aria-label="Код доступа">
+  <button>Войти</button>
+  <p id="wrong" role="status"></p>
+</form>
+<main id="app" hidden>
 <h1>Печать на MXW01</h1>
 <button id="connect">Подключить принтер</button>
 <p id="status" role="status">Включи принтер и Bluetooth. Приложение Fun Print закрой.</p>
@@ -28,8 +34,10 @@ canvas{display:block;margin:auto;max-width:100%;max-height:70vh;background:#fff;
   <div class="msg">Привет! Товар ещё есть?</div>
   <div class="msg">Отправьте, пожалуйста, сюда:<br>Max Mustermann<br>Musterstraße 1<br>12345 Berlin</div>
   <div class="msg">Спасибо, жду посылку!</div>
+  <textarea id="newmsg" rows="2" placeholder="Своё сообщение"></textarea>
+  <button id="add">Добавить сообщение</button>
 </div>
-<div id="panel" hidden>
+<div id="panel">
   <textarea id="text" rows="5" placeholder="Напиши или вставь адрес"></textarea>
   <select id="dir" aria-label="Направление">
     <option value="v">Вертикально (поперёк ленты)</option>
@@ -42,11 +50,12 @@ canvas{display:block;margin:auto;max-width:100%;max-height:70vh;background:#fff;
     <option value="sans-serif-condensed, sans-serif">Узкий</option>
     <option value="cursive">Рукописный</option>
   </select>
-  <label>Размер шрифта (16–120)<input id="size" type="number" inputmode="numeric" min="16" max="120" value="34"></label>
+  <label>Размер шрифта (16–120)<input id="size" type="number" inputmode="numeric" min="16" max="120" value="50"></label>
   <button id="print" disabled>Напечатать</button>
-  <p>Так будет на бумаге:</p>
+  <p id="info">Так будет на бумаге (лента 57 мм):</p>
   <canvas id="paper" width="384" height="90"></canvas>
 </div>
+</main>
 <script>
 const $ = id => document.getElementById(id);
 const uuid = n => `0000${n}-0000-1000-8000-00805f9b34fb`;
@@ -60,7 +69,7 @@ const update = () => $('print').disabled = busy || !control || !$('text').value.
 function draw() {
   const c = $('paper'), g = c.getContext('2d');
   const across = $('dir').value === 'h';
-  let size = Math.min(120, Math.max(16, +$('size').value || 34));
+  let size = Math.min(120, Math.max(16, +$('size').value || 50));
   const paras = $('text').value.split('\n');
   // вдоль ленты все строки должны поместиться в 384 точки по ширине
   if (across) size = Math.min(size, Math.floor(368 / (paras.length * 1.25)));
@@ -95,6 +104,10 @@ function draw() {
   g.fillStyle = '#000'; g.font = font; g.textBaseline = 'top';
   if (across) { g.translate(384, 0); g.rotate(Math.PI / 2); }
   lines.forEach((l, i) => g.fillText(l, 8, 8 + i * step));
+  const img = g.getImageData(0, 0, 384, c.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) d[i] = d[i+1] = d[i+2] = d[i] < 160 ? 0 : 255;
+  g.putImageData(img, 0, 0);
+  $('info').textContent = `Лента 57 мм, длина примерно ${(c.height / 80).toFixed(1)} см, шрифт ${size}`;
 }
 
 function packet(cmd, payload) {
@@ -180,7 +193,7 @@ $('chatbtn').onclick = () => {
   $('chatbtn').textContent = $('chat').hidden ? 'Чат' : 'Закрыть чат';
 };
 
-for (const msg of document.querySelectorAll('.msg')) {
+function holdToPrint(msg) {
   let timer, x, y;
   const cancel = () => { clearTimeout(timer); msg.classList.remove('hold'); };
   msg.onpointerdown = e => {
@@ -200,6 +213,35 @@ for (const msg of document.querySelectorAll('.msg')) {
   msg.onpointerup = msg.onpointercancel = msg.onpointerleave = cancel;
   msg.oncontextmenu = e => e.preventDefault();
 }
+document.querySelectorAll('.msg').forEach(holdToPrint);
+
+$('add').onclick = () => {
+  const text = $('newmsg').value.trim();
+  if (!text) return;
+  const msg = document.createElement('div');
+  msg.className = 'msg';
+  msg.style.whiteSpace = 'pre-wrap';
+  msg.textContent = text;
+  holdToPrint(msg);
+  $('newmsg').before(msg);
+  $('newmsg').value = '';
+};
+
+// в коде лежит только соль и хеш, самого кода здесь нет
+const SALT = '63274dc5ea213e307c8eb6eb62bc57ac', HASH = '5526112d11d591e61bf77dbe8efeb85a0d18f8d89791af6f40ef79d8ed4be0d1';
+function open_() { $('gate').hidden = true; $('app').hidden = false; draw(); }
+$('gate').onsubmit = async e => {
+  e.preventDefault();
+  $('wrong').textContent = 'Проверяю…';
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode($('code').value.trim().toUpperCase()), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(SALT), iterations: 300000}, key, 256);
+  const hex = [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+  if (hex !== HASH) return $('wrong').textContent = 'Неверный код.';
+  try { localStorage.setItem('access', HASH); } catch {}
+  open_();
+};
+try { if (localStorage.getItem('access') === HASH) open_(); } catch {}
 </script>
 </body>
 </html>
